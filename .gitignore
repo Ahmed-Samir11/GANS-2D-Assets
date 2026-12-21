@@ -15,3 +15,4 @@ outputs/checkpoints/
 *.pt
 *.pth
 *.safetensors
+.env
