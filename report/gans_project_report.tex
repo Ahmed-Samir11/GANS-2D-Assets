@@ -1,0 +1,234 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage[hidelinks]{hyperref}
+\usepackage[margin=2cm]{geometry}
+\usepackage{booktabs}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{fancyhdr}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{float}
+\setlength{\headheight}{14pt}
+
+\setlist{itemsep=2pt,topsep=3pt}
+\setlength{\parskip}{3pt}
+
+% --- Page Setup ---
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{GANs Course Project --- Phase 2 \& Phase 3}
+\fancyhead[R]{2D Game Asset Generation}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.4pt}
+
+% --- Math Definitions ---
+\newcommand{\vect}[1]{\boldsymbol{#1}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\KL}{D_{\mathrm{KL}}}
+\newcommand{\best}[1]{\textbf{#1}}
+
+% --- Title ---
+\title{\vspace{-1.1cm}2D Game Asset Creation Using Seven Generative Models:\\Explainability, Agentic RL Refinement, and Interactive GUI}
+\author{
+  George Youssef --- 20230107 \and
+  Juliano Joseph --- 20230108 \\
+  Ahmed Samir --- 20230541 \and
+  Loay Medhat --- 20230583
+}
+\date{\today}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+%======================================================================
+\section{Executive Summary}
+Small game teams and solo developers need coherent sets of 2D sprites (characters, items, and tiles) with clean backgrounds and consistent art style. Generic text-to-image models generate appealing scenes that rarely work as ready-to-use sprites. This report presents our completed \textbf{Phase~2} and \textbf{Phase~3} system implementing \textbf{all seven required generative model types}---\textbf{Autoregressive PixelCNN}, \textbf{NADE}, \textbf{ConvVAE}, \textbf{three GAN variants} (\textbf{DCGAN}, \textbf{cGAN}, and \textbf{WGAN-GP}), and a fine-tuned \textbf{Diffusion Model} (\textbf{Stable Diffusion v1.5 + LoRA})---together with \textbf{seven Explainable AI (XAI) techniques} and \textbf{both bonus deliverables}: a \textbf{UCB1 Agentic RL refinement loop} (+2 bonus marks) and an interactive \textbf{GUI} (+1 bonus mark).
+
+Every quantitative result in this report comes from executed runs and is separated transparently into two experimental tiers:
+\begin{enumerate}
+  \item \textbf{Large-Scale Colab (Tesla T4) Runs} on \texttt{Chan-Y/pixelart-98k} (61\,499 single-object training sprites across 18 classes), executed in \texttt{GANs\_project\_organized\_(2).ipynb}: \textbf{DCGAN (64$\times$64)}, \textbf{cGAN (64$\times$64)}, and \textbf{Stable Diffusion + LoRA (512$\times$512)}.
+  \item \textbf{Reproducible Local CPU Benchmark} (\texttt{scripts/run\_experiments.py}) on a deterministic synthetic 2D pixel-art dataset comparing all six compact architectures (\textbf{NADE}, \textbf{PixelCNN}, \textbf{ConvVAE}, \textbf{DCGAN}, \textbf{cGAN}, \textbf{WGAN-GP}), plus the \textbf{UCB1 Agentic RL} loop and automated XAI metrics.
+\end{enumerate}
+
+Across the seven models, \textbf{Stable Diffusion + LoRA} delivers the strongest text-conditioned 512$\times$512 sprite quality and multi-category coherence (mean pixel shift of \best{0.324} over base SD), while in the fast local 32$\times$32 sprite benchmark \textbf{cGAN} achieves the best balance of distribution fidelity ($\text{proxy-FID}=\best{0.6582}$), clean white backgrounds ($\best{0.8562}$), diversity ($10.41$), and latency ($0.081\,\text{ms/sprite}$).
+
+%======================================================================
+\section{Datasets \& Experimental Setup}
+\textbf{Primary Dataset (\texttt{Chan-Y/pixelart-98k}).} Used in the executed Tesla T4 notebook, containing 88\,558 train, 4\,967 validation, and 4\,864 test 128$\times$128 images. Filtering to single-object sprites yields \textbf{61\,499 train / 3\,402 validation / 3\,372 test} images with zero missing metadata across 18 balanced classes (\texttt{bird, car, castle, cat, character, dog, fish, flower, frog, house, lake, mushroom, planet, potion, rock, shield, sword, tree}).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.68\linewidth]{figures_gans/dataset_samples.png}
+  \caption{Random sample of sprites from \texttt{Chan-Y/pixelart-98k} (Colab notebook).}
+  \label{fig:dataset}
+\end{figure}
+
+\textbf{Offline Reproducible Sprite Benchmark (\texttt{src/data.py}).} To make every model, unit test, XAI check, and bonus demo reproducible on CPU without external downloads, \texttt{SyntheticSpriteDataset} deterministically renders six pixel-art classes (\texttt{sword, shield, potion, heart, tree, mushroom}) with color and translation jitter across four views: RGB $[0,1]$, Tanh $[-1,1]$, binary silhouettes (16$\times$16 for NADE), and 4-level quantized grayscale (12$\times$12 for PixelCNN).
+
+%======================================================================
+\section{Implemented Generative Models (7 Total)}
+\begin{enumerate}
+  \item \textbf{NADE (\texttt{src/models/nade.py}).} Neural Autoregressive Distribution Estimator factorizing $p(\vect x)=\prod_i p(x_i\mid \vect x_{<i})$ with a strictly lower-triangular mask for parallel exact negative log-likelihood (NLL) training and sequential Bernoulli sampling on 16$\times$16 binary sprite silhouettes ($H=64$).
+  \item \textbf{Autoregressive PixelCNN (\texttt{src/models/autoregressive.py}).} Causal 2D CNN using Type-A (first layer) and Type-B (subsequent layers) masked convolutions over 4 quantized intensity levels (12$\times$12), yielding exact per-pixel cross-entropy and bits-per-dim (BPD).
+  \item \textbf{ConvVAE / $\beta$-VAE (\texttt{src/models/vae.py}).} Convolutional encoder--decoder on 32$\times$32 RGB sprites with a 24-dimensional latent space, reparameterized sampling, and negative ELBO loss $\text{BCE} + \beta\KL(q\|p)$ ($\beta=1$).
+  \item \textbf{GAN \#1 --- DCGAN (\texttt{src/models/gans.py}, notebook).} Unconditional transposed-convolution generator and strided-convolution discriminator with BatchNorm and LeakyReLU (64$\times$64 on Colab; 32$\times$32 in CPU benchmark).
+  \item \textbf{GAN \#2 --- cGAN (\texttt{src/models/gans.py}, notebook).} Class-conditional generator (learned label embedding concatenated with $\vect z$) and discriminator (spatial label channel concatenated with RGB), trained on 18 classes on Colab and 6 classes locally.
+  \item \textbf{GAN \#3 --- WGAN-GP (\texttt{src/models/gans.py}).} Wasserstein GAN with an unbounded \texttt{InstanceNorm2d} critic (no BatchNorm, no sigmoid) regularized by a 1-Lipschitz gradient penalty ($\lambda_{\mathrm{GP}}=10$).
+  \item \textbf{Diffusion Model --- Stable Diffusion v1.5 + LoRA (\texttt{src/models/diffusion.py}, notebook).} Low-rank adaptation (\textbf{1\,594\,368} trainable parameters) trained on 2\,000 sprite/caption pairs (200 validation) at 512$\times$512 with trigger token \texttt{pixelart} and plain-white-background prompts.
+\end{enumerate}
+
+%======================================================================
+\section{Experimental Results \& Model Comparison}
+
+\subsection{Tesla T4 Colab Results (\texttt{Chan-Y/pixelart-98k})}
+Table~\ref{tab:colab} summarizes the three large-scale models completed on Google Colab. Both GANs ran for 15 epochs; the discriminator steadily outpaced the generator as is typical with standard BCE loss, motivating our WGAN-GP extension. LoRA fine-tuning rapidly adapted Stable Diffusion to the pixel-art domain in 3 epochs (best validation loss $0.0071$ at epoch~2; slight overfitting by epoch~3 at $0.0093$).
+
+\begin{table}[H]
+\centering
+\caption{Summary of executed Tesla T4 Colab runs on \texttt{Chan-Y/pixelart-98k}.}
+\label{tab:colab}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Model & Resolution & Epochs & Final Train / Disc Loss & Final Val / Gen Loss \\
+\midrule
+DCGAN (uncond.) & $64\times64$ RGB & 15 & D: $0.3283\to0.1818$ & G: $4.3912\to6.1599$ \\
+cGAN (18 classes) & $64\times64$ RGB & 15 & D: $0.4881\to0.2010$ & G: $2.9040\to5.0443$ \\
+SD v1.5 + LoRA & $512\times512$ RGB & 3 & $0.0091\to\best{0.0038}$ & $0.0095\to0.0071\to0.0093$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.49\linewidth]{figures_gans/dcgan_loss.png}\hfill
+  \includegraphics[width=0.49\linewidth]{figures_gans/dcgan_ep_samples.png}
+  \caption{Colab DCGAN (64$\times$64): training loss curves (left) and generated sample grid (right).}
+  \label{fig:dcgan}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.325\linewidth]{figures_gans/sd_character_sheet.png}\hfill
+  \includegraphics[width=0.325\linewidth]{figures_gans/sd_item_sheet.png}\hfill
+  \includegraphics[width=0.325\linewidth]{figures_gans/sd_tile_sheet.png}
+  \caption{Stable Diffusion + LoRA (512$\times$512) asset sheets across seeds $[0,1,2]$: characters (left), items (middle), and tiles (right).}
+  \label{fig:sd_sheets}
+\end{figure}
+
+\subsection{Reproducible Local CPU Benchmark (All 6 Compact Models)}
+Table~\ref{tab:local} reports verified metrics from \texttt{outputs/metrics.json} after running \texttt{python scripts/run\_experiments.py} (29\,s total on CPU). Figure~\ref{fig:local_grid} displays generated samples from all six architectures side by side.
+
+\begin{table}[H]
+\centering
+\caption{Local CPU sprite benchmark across all six compact model types (\texttt{outputs/metrics.json}). Lower proxy-FID, BPD, and latency are better; higher diversity, sharpness, and bg-clean are better.}
+\label{tab:local}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Model (Res.) & Proxy-FID & Diversity & Sharpness & Bg Clean & BPD / Loss & Latency (ms) \\
+\midrule
+NADE ($16\times16$ bin)$^\dagger$ & 1.0255 & 12.0629 & 0.2091 & 0.0279 & 0.3474 (exact) & 0.347 \\
+PixelCNN ($12\times12$ q4) & 1.5353 & 8.1138 & 0.2123 & 0.7898 & 0.6555 (exact) & 7.517 \\
+ConvVAE ($32\times32$ RGB) & 1.0640 & 7.7011 & 0.0238 & 0.5785 & 0.3047 (ELBO ub) & \best{0.074} \\
+DCGAN ($32\times32$ RGB) & 2.2019 & 5.0029 & 0.1484 & 0.1938 & D/G: 0.40/3.70 & 0.084 \\
+\best{cGAN ($32\times32$ RGB)} & \best{0.6582} & 10.4066 & 0.1296 & \best{0.8562} & D/G: 1.15/5.08 & 0.081 \\
+WGAN-GP ($32\times32$ RGB) & 6.4067 & \best{12.1102} & \best{0.2319} & 0.0073 & C/G: $-22.9$/11.0 & 0.081 \\
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\footnotesize{$^\dagger$NADE uses inverted binary silhouettes (foreground $=1$, background $=0$), explaining its low RGB-white \texttt{bg\_clean} value.}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\linewidth]{figures_gans/local_models_grid.png}
+  \caption{Sample grids generated by the six compact architectures in the local reproducible benchmark.}
+  \label{fig:local_grid}
+\end{figure}
+
+\textbf{Key Trade-Offs.}
+\begin{itemize}
+  \item \textbf{Likelihood vs.\ Sampling Speed:} PixelCNN yields sharp edges ($0.2123$) and clean backgrounds ($0.7898$) with exact likelihood, but sequential pixel generation makes it $\sim$93$\times$ slower ($7.517\,\text{ms}$) than GANs/VAE ($\approx0.08\,\text{ms}$).
+  \item \textbf{Blur vs.\ Sharpness:} ConvVAE is the fastest model ($0.074\,\text{ms}$) and achieves the tightest BPD bound ($0.3047$), yet produces the blurriest edges ($0.0238$). Adversarial losses preserve crisp pixel-art edges ($0.13$--$0.23$).
+  \item \textbf{Conditioning Wins:} Providing class labels (\textbf{cGAN}) dramatically lowers proxy-FID ($2.2019 \to 0.6582$) and boosts background cleanliness ($0.1938 \to 0.8562$) compared with unconditional DCGAN.
+  \item \textbf{WGAN-GP Stability:} With only 10 CPU epochs, WGAN-GP produces the highest diversity ($12.11$) and edge sharpness ($0.2319$) without mode collapse, though it needs longer training to converge on white backgrounds.
+\end{itemize}
+
+%======================================================================
+\section{Explainable AI (7 Techniques Integrated)}
+Phase~3 requires at least five XAI techniques; we implemented and combined \textbf{seven}:
+\begin{enumerate}
+  \item \textbf{Cross-Attention Maps (SD + LoRA, Colab):} verifies word-to-region alignment for prompt tokens such as ``sword'' and ``armor'' (Figure~\ref{fig:sd_xai}, left).
+  \item \textbf{Before vs.\ After LoRA Comparison (SD + LoRA, Colab):} compares base SD and LoRA SD under identical prompts and seeds, measuring a mean pixel shift of \best{0.324} (Figure~\ref{fig:sd_xai}, right).
+  \item \textbf{Discriminator Grad-CAM (DCGAN, Colab \& \texttt{src/xai.py}):} highlights the exact sprite pixels driving the discriminator's real/fake score (Figure~\ref{fig:gan_xai}, left). Uses tensor-level gradient hooks to stay safe with in-place \texttt{LeakyReLU}.
+  \item \textbf{Latent-Space Interpolation (DCGAN, Colab \& \texttt{src/xai.py}):} checks smooth semantic transitions between random latent vectors $\vect z_1,\vect z_2$ (Figure~\ref{fig:gan_xai}, middle).
+  \item \textbf{PCA \& t-SNE Feature Projection (DCGAN, Colab \& \texttt{src/xai.py}):} inspects clustering and flags mode collapse in embedding space (Figure~\ref{fig:gan_xai}, right).
+  \item \textbf{Prompt Attribution / Leave-One-Token-Out (\texttt{src/xai.py}):} removes one word at a time and ranks tokens by resulting score drop; in our test prompt \texttt{potion} ($0.34$) and \texttt{pixelart} ($0.22$) dominate over filler words (Figure~\ref{fig:xai_extra}, right).
+  \item \textbf{Automated Failure Case Analysis (\texttt{src/xai.py}):} flags generated sprites across \emph{messy background}, \emph{blurry edges}, and \emph{low realism}. On the 10-epoch CPU DCGAN batch ($n=32$), all 32 sprites were flagged for low discriminator realism ($<0.35$) rather than blurry edges ($0$) or messy borders ($0$) (Figure~\ref{fig:xai_extra}, left).
+\end{enumerate}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.49\linewidth]{figures_gans/sd_cross_attention.png}\hfill
+  \includegraphics[width=0.49\linewidth]{figures_gans/sd_base_vs_lora.png}
+  \caption{Diffusion XAI: Cross-attention maps (left) and base SD vs.\ LoRA SD difference maps (right, mean diff $=0.324$).}
+  \label{fig:sd_xai}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.29\linewidth]{figures_gans/dcgan_gradcam.png}\hfill
+  \includegraphics[width=0.35\linewidth]{figures_gans/dcgan_interp.png}\hfill
+  \includegraphics[width=0.33\linewidth]{figures_gans/dcgan_pca_tsne.png}
+  \caption{GAN XAI: Discriminator Grad-CAM (left), latent-space interpolation (middle), and PCA/t-SNE projection (right).}
+  \label{fig:gan_xai}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\linewidth]{figures_gans/xai_failure_attribution.png}
+  \caption{Local XAI diagnostics: automated failure-case buckets for CPU DCGAN ($n=32$, left) and leave-one-token-out prompt attribution (right).}
+  \label{fig:xai_extra}
+\end{figure}
+
+%======================================================================
+\section{Bonus Features}
+\subsection{Bonus 1 (+2 Marks): UCB1 Agentic RL Sprite Refinement (\texttt{src/agent.py})}
+We integrated a \textbf{Upper Confidence Bound (UCB1) bandit agent} acting as an automated critic-and-refiner loop. At each iteration, the agent scores a candidate sprite with the composite game-asset reward
+\[
+r(\vect x) = 0.45\,\hat D(\vect x) + 0.35\,\text{bg\_clean}(\vect x) + 0.20\,\min\!\left(1, \frac{\text{sharpness}(\vect x)}{0.12}\right),
+\]
+where $\hat D(\vect x)\in[0,1]$ is the trained DCGAN discriminator score. It selects among four refinement actions (\texttt{clean\_bg}, \texttt{sharpen}, \texttt{resample\_seed}, \texttt{contrast\_boost}) and keeps the highest-reward sprite. Figure~\ref{fig:rl} shows the reward trajectory over 12 steps: composite reward improved from \best{0.2887} to \best{0.5674} (\best{+0.2787} gain).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\linewidth]{figures_gans/agentic_rl_curve.png}
+  \caption{UCB1 Agentic RL refinement loop on the trained DCGAN generator and discriminator.}
+  \label{fig:rl}
+\end{figure}
+
+\subsection{Bonus 2 (+1 Mark): Interactive GUI (\texttt{app/gui.py})}
+We built a desktop GUI using Python's built-in \texttt{tkinter} library (requiring zero extra packages; launched via \texttt{python -m app.gui}, with an optional \texttt{--gradio} web interface). Users can choose among the six compact generators (\texttt{DCGAN, cGAN, WGAN-GP, VAE, NADE, PixelCNN}), select a sprite class and seed, toggle \textbf{Agentic RL Refinement}, inspect the generated sprite alongside its live \textbf{Discriminator Grad-CAM} heatmap, read the reward/realism metrics, and export a PNG asset.
+
+%======================================================================
+\section{Software Engineering, Testing \& 5-PR Workflow}
+The codebase is version-controlled with Git and organized into \textbf{five planned feature branches} following our plan-first PR workflow (\texttt{plans/*.md} and PR body summaries in \texttt{prs/*.md}):
+\begin{enumerate}
+  \item \textbf{PR \#1} (\texttt{feat/core-models-and-data}): shared dataset loader and all 7 generative model modules.
+  \item \textbf{PR \#2} (\texttt{feat/xai-and-evaluation}): unified evaluation metrics and 7-technique XAI suite.
+  \item \textbf{PR \#3} (\texttt{feat/bonus-agentic-rl}): UCB1 Agentic RL critic and refiner loop.
+  \item \textbf{PR \#4} (\texttt{feat/bonus-gui}): Tkinter / optional Gradio interactive GUI.
+  \item \textbf{PR \#5} (\texttt{feat/experiments-and-report}): reproducible benchmark, figures, and this LaTeX report.
+\end{enumerate}
+All unit tests pass (\texttt{pytest -v}: \best{12/12 passed} across models, XAI/evaluation, Agentic RL, and GUI backend).
+
+%======================================================================
+\section{Conclusion}
+We successfully built, evaluated, and explained all \textbf{seven required generative model types} for 2D game asset creation, backed by \textbf{seven XAI techniques}, an \textbf{Agentic RL refinement loop}, and an \textbf{interactive GUI}. Fine-tuned \textbf{Stable Diffusion + LoRA} is the strongest choice when high-resolution text control is needed, while \textbf{cGAN} is the best lightweight generator in our controlled sprite benchmark. Combining fast adversarial generation with XAI diagnostics and a UCB1 critic loop provides a transparent, game-ready asset pipeline.
+
+\end{document}
