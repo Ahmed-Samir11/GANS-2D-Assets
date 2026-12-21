@@ -11,6 +11,7 @@ Run:
 
 import argparse
 import os
+from pathlib import Path
 import numpy as np
 import torch
 from PIL import Image
@@ -25,7 +26,7 @@ from src.models import (
 from src.xai import DiscriminatorGradCAM
 
 MODEL_NAMES = ("DCGAN", "cGAN", "WGAN-GP", "VAE", "NADE", "PixelCNN")
-DEFAULT_CKPT_DIR = os.path.join("outputs", "checkpoints")
+DEFAULT_CKPT_DIR = str(Path(__file__).resolve().parents[1] / "outputs" / "checkpoints")
 CKPT_MAP = {
     "DCGAN": "dcgan_g.pt",
     "cGAN": "cgan_g.pt",
@@ -48,9 +49,12 @@ def _to_rgb_01(img: np.ndarray) -> np.ndarray:
 def _load_weights(model: torch.nn.Module, ckpt_dir: str, filename: str) -> bool:
     path = os.path.join(ckpt_dir, filename)
     if os.path.isfile(path):
-        model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
-        model.eval()
-        return True
+        try:
+            model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
+            model.eval()
+            return True
+        except (RuntimeError, KeyError, OSError):
+            pass
     model.eval()
     return False
 
@@ -67,8 +71,10 @@ def _build_model(model_name: str, ckpt_dir: str) -> tuple[torch.nn.Module, bool]
         m = ConvVAE(latent_dim=24, beta=1.0)
     elif model_name == "NADE":
         m = NADE(input_dim=16 * 16, hidden_dim=64)
-    else:
+    elif model_name == "PixelCNN":
         m = PixelCNN(num_levels=4, hidden=24, n_layers=4)
+    else:
+        raise ValueError(f"Unknown model {model_name!r}; expected one of {MODEL_NAMES}")
     loaded = _load_weights(m, ckpt_dir, CKPT_MAP[model_name])
     return m, loaded
 
@@ -125,7 +131,7 @@ def generate_asset(model_name: str = "DCGAN", sprite_class: str = "sword",
         )
         img_01 = res.best_image
         reward = res.best_reward
-        best_action = max(res.history, key=lambda h: h.reward).action
+        best_action = max(res.history, key=lambda h: h.reward).action if res.history else "none"
     else:
         img_01 = _sample_model(gen_model, model_name, sprite_class, seed)
         reward, _, _ = compute_reward(img_01, scorer(img_01))
