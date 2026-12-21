@@ -185,19 +185,35 @@ def train_wgangp(epochs: int = 10) -> tuple[WGANGPGenerator, dict, np.ndarray]:
 
 
 def main():
+    ckpt_dir = os.path.join("outputs", "checkpoints")
+    os.makedirs(ckpt_dir, exist_ok=True)
+
     print("Training 6 compact models on deterministic sprite benchmark...")
-    _, nade_s, nade_img = train_nade()
+    nade_m, nade_s, nade_img = train_nade()
     print("  NADE:", nade_s)
-    _, pcnn_s, pcnn_img = train_pixelcnn()
+    pcnn_m, pcnn_s, pcnn_img = train_pixelcnn()
     print("  PixelCNN:", pcnn_s)
-    _, vae_s, vae_img = train_vae()
+    vae_m, vae_s, vae_img = train_vae()
     print("  ConvVAE:", vae_s)
     dcgan_g, dcgan_d, dcgan_s, dcgan_img = train_dcgan()
     print("  DCGAN:", dcgan_s)
-    _, cgan_s, cgan_img = train_cgan()
+    cgan_g, cgan_s, cgan_img = train_cgan()
     print("  cGAN:", cgan_s)
-    _, wgan_s, wgan_img = train_wgangp()
+    wgan_g, wgan_s, wgan_img = train_wgangp()
     print("  WGAN-GP:", wgan_s)
+
+    checkpoints = {
+        "nade.pt": nade_m,
+        "pixelcnn.pt": pcnn_m,
+        "vae.pt": vae_m,
+        "dcgan_g.pt": dcgan_g,
+        "dcgan_d.pt": dcgan_d,
+        "cgan_g.pt": cgan_g,
+        "wgangp_g.pt": wgan_g,
+    }
+    for fname, model in checkpoints.items():
+        torch.save(model.state_dict(), os.path.join(ckpt_dir, fname))
+    print(f"Saved {len(checkpoints)} checkpoints to {ckpt_dir}")
 
     # Save 6x4 local sample grid
     rows = [
