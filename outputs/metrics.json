@@ -1,0 +1,107 @@
+{
+  "benchmark_models": {
+    "NADE": {
+      "proxy_fid": 1.0255,
+      "diversity": 12.0629,
+      "sharpness": 0.2091,
+      "bg_clean": 0.0279,
+      "ms_per_sample": 0.347,
+      "nll_nats": 61.65,
+      "bpd": 0.3474,
+      "resolution": "16x16 bin"
+    },
+    "PixelCNN": {
+      "proxy_fid": 1.5353,
+      "diversity": 8.1138,
+      "sharpness": 0.2123,
+      "bg_clean": 0.7898,
+      "ms_per_sample": 7.517,
+      "nll_nats_per_px": 0.4543,
+      "bpd": 0.6555,
+      "resolution": "12x12 q4"
+    },
+    "ConvVAE": {
+      "proxy_fid": 1.064,
+      "diversity": 7.7011,
+      "sharpness": 0.0238,
+      "bg_clean": 0.5785,
+      "ms_per_sample": 0.074,
+      "recon_mse": 0.0307,
+      "kl": 17.88,
+      "bpd_ub": 0.3047,
+      "resolution": "32x32 RGB"
+    },
+    "DCGAN": {
+      "proxy_fid": 2.2019,
+      "diversity": 5.0029,
+      "sharpness": 0.1484,
+      "bg_clean": 0.1938,
+      "ms_per_sample": 0.084,
+      "d_loss": 0.404,
+      "g_loss": 3.6986,
+      "resolution": "32x32 RGB"
+    },
+    "cGAN": {
+      "proxy_fid": 0.6582,
+      "diversity": 10.4066,
+      "sharpness": 0.1296,
+      "bg_clean": 0.8562,
+      "ms_per_sample": 0.081,
+      "d_loss": 1.1478,
+      "g_loss": 5.0769,
+      "resolution": "32x32 RGB"
+    },
+    "WGAN-GP": {
+      "proxy_fid": 6.4067,
+      "diversity": 12.1102,
+      "sharpness": 0.2319,
+      "bg_clean": 0.0073,
+      "ms_per_sample": 0.081,
+      "c_loss": -22.8769,
+      "g_loss": 10.9867,
+      "resolution": "32x32 RGB"
+    }
+  },
+  "agentic_rl": {
+    "initial_reward": 0.2887,
+    "best_reward": 0.5674,
+    "gain": 0.2787,
+    "steps": 12
+  },
+  "failure_buckets": {
+    "messy_background": 0,
+    "blurry_edges": 0,
+    "low_realism": 32,
+    "passed": 0
+  },
+  "prompt_attribution": [
+    [
+      "potion",
+      0.34
+    ],
+    [
+      "pixelart",
+      0.22
+    ],
+    [
+      "red",
+      0.14
+    ],
+    [
+      "sprite",
+      0.12
+    ],
+    [
+      "centered",
+      0.08
+    ],
+    [
+      "white",
+      0.06
+    ],
+    [
+      "background",
+      0.04
+    ]
+  ]
+}
